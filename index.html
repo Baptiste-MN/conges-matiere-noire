@@ -136,6 +136,7 @@
       <button class="btn dark" id="authBtn2">Se connecter avec Google</button>
     </div>
     <div id="dirApp" class="hidden">
+      <div id="migr"></div>
       <div class="kpi" id="dirKpi"></div>
       <div class="card">
         <h2>Toutes les demandes</h2>
@@ -171,7 +172,7 @@
 
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import {getDatabase,ref,onValue,set,update,push,child}
+import {getDatabase,ref,onValue,set,update,push,child,get}
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged}
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -182,6 +183,88 @@ const CFG={apiKey:"AIzaSyByf4SmnGJvfkkJVFhfINXikb8I8ge5VRU",
   projectId:"matiere-noire-todo",storageBucket:"matiere-noire-todo.firebasestorage.app",
   messagingSenderId:"583651643354",appId:"1:583651643354:web:74b78c43316b9d657dfae3"};
 const app0=initializeApp(CFG), db=getDatabase(app0), auth=getAuth(app0);
+
+/* ═══ MN-GATE v1 — connexion Google obligatoire, liste d'accès /acces ═══
+   Bloc identique dans tous les outils : à modifier partout à la fois.
+   Session conservée par Firebase (même domaine) : une connexion vaut pour tous les outils. */
+async function mnGate(){
+  const B='https://www.gstatic.com/firebasejs/10.12.0/';
+  const [F,A,D]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-auth.js'),import(B+'firebase-database.js')]);
+  const app=F.getApp(), auth=A.getAuth(app), db=D.getDatabase(app);
+  const g=document.createElement('div'); g.id='mn-gate';
+  g.innerHTML=`<style>
+#mn-gate{position:fixed;inset:0;z-index:2147483000;background:#F7F7F5;color:#14161A;display:flex;align-items:center;justify-content:center;
+  font-family:"Helvetica Neue",Inter,system-ui,sans-serif;font-size:14px;line-height:1.5;padding:24px;box-sizing:border-box}
+#mn-gate .mg{max-width:380px;width:100%}
+#mn-gate .mg-t{font-size:15px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;margin:0 0 4px}
+#mn-gate .mg-s{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11px;color:#8C9199;margin:0 0 22px}
+#mn-gate .mg-m{margin:0 0 16px;color:#5C6169}
+#mn-gate .mg-m b{color:#14161A;font-weight:600}
+#mn-gate .mg-m.err{color:#A63A2B}
+#mn-gate button{font:inherit;font-size:13px;border:1px solid #14161A;background:#14161A;color:#F7F7F5;border-radius:3px;padding:8px 16px;cursor:pointer;margin:0 8px 8px 0}
+#mn-gate button.sec{background:transparent;color:#14161A;border-color:#DDDEDA}
+#mn-gate button:hover{opacity:.85}
+</style><div class="mg"><div class="mg-t">Matiere Noire</div><div class="mg-s"></div><div class="mg-m"></div><div class="mg-a"></div></div>`;
+  document.body.appendChild(g);
+  g.querySelector('.mg-s').textContent=document.title||'';
+  const msg=(h,err)=>{const m=g.querySelector('.mg-m');m.innerHTML=h;m.className='mg-m'+(err?' err':'');};
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const btns=list=>{const a=g.querySelector('.mg-a');a.innerHTML='';
+    list.forEach(([t,f,sec])=>{const b=document.createElement('button');b.textContent=t;if(sec)b.className='sec';b.onclick=f;a.appendChild(b);});};
+  const login=async()=>{
+    try{const p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});await A.signInWithPopup(auth,p);}
+    catch(e){
+      if(e&&(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request'))return;
+      msg(location.protocol==='file:'
+        ?'Connexion impossible depuis un fichier local : ouvrez la page en ligne.'
+        :e&&e.code==='auth/popup-blocked'
+          ?'La fenêtre de connexion a été bloquée par le navigateur. Autorisez les pop-ups pour ce site, puis réessayez.<br>Pop-up blocked: allow pop-ups for this site and retry.'
+          :'Connexion impossible · Sign-in failed<br><small>'+esc(e&&(e.code||e.message))+'</small>',true);
+    }
+  };
+  const ecranConnexion=()=>{msg('Connectez-vous avec votre compte <b>@matiere-noire.paris</b>.<br>Sign in with your Matiere Noire Google account.');
+    btns([['Se connecter avec Google · Sign in',login]]);};
+  msg('Chargement…'); btns([]);
+  return new Promise(resolve=>{
+    let ok=false;
+    A.onAuthStateChanged(auth,async u=>{
+      if(ok){ if(!u) location.reload(); return; }      // déconnexion après ouverture : on revient à l'écran de connexion
+      if(!u){ecranConnexion();return;}
+      msg('Vérification de l’accès…'); btns([]);
+      const email=(u.email||'').toLowerCase();
+      let autorise=false, erreur=null;
+      try{
+        autorise=!!u.emailVerified && (await D.get(D.ref(db,'acces/'+email.replace(/\./g,',')))).exists();
+      }catch(e){
+        if(!/permission/i.test(e&&e.message||'')) erreur=e;  // permission refusée = compte non autorisé
+      }
+      if(autorise){ok=true;g.remove();resolve(u);return;}
+      if(erreur){msg('Impossible de vérifier l’accès (connexion internet ?) · Could not check access.<br><small>'+esc(erreur.message)+'</small>',true);
+        btns([['Réessayer · Retry',()=>location.reload()],['Changer de compte',login,true]]);return;}
+      msg('<b>'+esc(email)+'</b> n’a pas accès à la plateforme. Demandez l’accès à Baptiste.<br>This account has no access. Ask Baptiste.',true);
+      btns([['Changer de compte · Switch account',login],['Se déconnecter',()=>A.signOut(auth),true]]);
+    });
+  });
+}
+/* ═══ fin MN-GATE v1 ═══ */
+const mnUser=await mnGate();
+/* ═══ MN-ID v1 — identité liée au compte Google (acces/<email>.personId) ═══
+   Direction : voit et modifie les données de tout le monde. Équipe : uniquement les siennes. */
+const MN_DIR=['baptiste@matiere-noire.paris','felix@matiere-noire.paris','pierre@matiere-noire.paris','sam@matiere-noire.paris'];
+const mnEmail=(mnUser.email||'').toLowerCase();
+const mnAdmin=MN_DIR.includes(mnEmail);
+let mnPid=null;
+try{ mnPid=((await get(ref(db,'acces/'+mnEmail.replace(/\./g,',')))).val()||{}).personId||null; }catch(_){}
+const mnNorm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+/* un nom libre (« Aleksandra », « Aleksandra Ognjanov ») correspond-il à cette fiche ? */
+const mnMemeNom=(nom,p)=>!!p&&!!nom&&(mnNorm(nom)===mnNorm(p.nom)||mnNorm(nom)===mnNorm(String(p.nom||'').split(/\s+/)[0]));
+/* rattache un nom libre à une fiche unique, sinon null (ambigu ou inconnu) */
+const mnFiche=(nom,liste)=>{const c=(liste||[]).filter(p=>p&&p.id&&mnMemeNom(nom,p));return c.length===1?c[0]:null;};
+if(!mnAdmin&&!mnPid){
+  document.body.insertAdjacentHTML('beforeend',`<div style="position:fixed;inset:0;z-index:2147483000;background:#F7F7F5;color:#14161A;display:flex;align-items:center;justify-content:center;font-family:'Helvetica Neue',Inter,system-ui,sans-serif;padding:24px"><div style="max-width:380px"><div style="font-size:15px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;margin-bottom:18px">Matiere Noire</div><p style="color:#A63A2B">Ton compte (${mnEmail.replace(/[<>&"]/g,'')}) n’est relié à aucune fiche de l’équipe. Demande à Baptiste de le relier.<br>Your account is not linked to a team member. Ask Baptiste.</p></div></div>`);
+  await new Promise(()=>{});   // arrêt : rien d'autre ne se charge
+}
+/* ═══ fin MN-ID v1 ═══ */
 
 const R_REQ='conges', R_REF='referentiel/people', R_LEG='people/employees';
 
@@ -261,8 +344,15 @@ onAuthStateChanged(auth,u=>{
 });
 
 /* ── données ── */
+let refAll=[];
+const ficheDe=nom=>refAll.find(p=>p&&p.nom===nom)||mnFiche(nom,refAll);
+const idDe=nom=>{const f=ficheDe(nom);return f?f.id:null;};
+/* une demande appartient-elle à la personne « nom » ? (personId, sinon ancien nom libre) */
+const estA=(r,nom)=>{const id=idDe(nom);return r.personId?r.personId===id:(r.name===nom||mnMemeNom(r.name,ficheDe(nom)));};
 onValue(ref(db,R_REF),s=>{
   const v=s.val();
+  refAll=Array.isArray(v)?v.filter(Boolean):[];
+  if(!mnAdmin){const f=refAll.find(p=>p.id===mnPid);currentUser=f?f.nom:'';}
   if(Array.isArray(v)&&v.length){
     const today=new Date().toISOString().slice(0,10);
     people=v.filter(p=>!p.archive&&p.categorie!=='prestataire'
@@ -278,12 +368,17 @@ onValue(ref(db,R_REQ),s=>{ requests=s.val()||{}; $('#statusLine').textContent='S
   e=>$('#statusLine').textContent='Erreur de connexion : '+e.message);
 
 function buildSelect(){
-  const sel=$('#userSelect'), cur=sel.value||currentUser;
+  const sel=$('#userSelect');
+  if(!mnAdmin){                                   // l'équipe est identifiée par sa connexion
+    sel.innerHTML=`<option>${esc(currentUser)}</option>`; sel.disabled=true; return;
+  }
+  if(!currentUser){const f=refAll.find(p=>p.id===mnPid);if(f)currentUser=f.nom;}
+  const cur=sel.value||currentUser;
   sel.innerHTML='<option value="">Sélectionne ton nom</option>'+people.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
   sel.value=people.includes(cur)?cur:'';
   currentUser=sel.value;
 }
-$('#userSelect').onchange=e=>{currentUser=e.target.value;localStorage.setItem('conges-user',currentUser);render();};
+$('#userSelect').onchange=e=>{if(!mnAdmin)return;currentUser=e.target.value;localStorage.setItem('conges-user',currentUser);render();};
 
 /* ── rendu ── */
 function render(){ vue==='me'?renderMe():vue==='dir'?renderDir():renderPeople(); }
@@ -292,7 +387,7 @@ function renderMe(){
   $('#placeholder').classList.toggle('hidden',!!currentUser);
   $('#app').classList.toggle('hidden',!currentUser);
   if(!currentUser)return;
-  const mine=Object.entries(requests).filter(([,r])=>r.name===currentUser).sort((a,b)=>b[1].createdAt-a[1].createdAt);
+  const mine=Object.entries(requests).filter(([,r])=>estA(r,currentUser)).sort((a,b)=>b[1].createdAt-a[1].createdAt);
   $('#list').innerHTML=mine.length?mine.map(([id,r])=>`
     <div class="req"><div class="req-main">
       <div class="req-dates">${fmt(r.startDate)} → ${fmt(r.endDate)}
@@ -306,7 +401,25 @@ function renderMe(){
 }
 const etat=s=>({pending:'en attente',approved:'validée',rejected:'refusée',cancelled:'annulée'}[s]||s);
 
+function renderMigr(){
+  const box=$('#migr'); if(!box) return;
+  const sans=Object.entries(requests).filter(([,r])=>!r.personId);
+  if(!mnAdmin||!sans.length||!refAll.length){box.innerHTML='';return;}
+  const ok=[],ko=[];
+  sans.forEach(([id,r])=>{const f=mnFiche(r.name,refAll);(f?ok:ko).push([id,r,f]);});
+  box.innerHTML=`<div class="card" style="border-color:var(--warn,#B4711E)"><h2>Anciennes demandes à rattacher (${sans.length})</h2>
+    <p class="days-hint">Avant la connexion obligatoire, les demandes étaient liées à un nom saisi. Il faut les relier à une fiche pour que chacun les retrouve dans « Mes demandes ».</p>
+    ${ok.map(([,r,f])=>`<div class="req-meta">« ${esc(r.name)} » → ${esc(f.nom)} (${esc(f.id)}) · ${fmt(r.startDate)}</div>`).join('')}
+    ${ko.length?`<div class="req-meta" style="color:var(--danger)">Non reconnues, à corriger à la main : ${ko.map(([,r])=>'« '+esc(r.name)+' »').join(', ')}</div>`:''}
+    ${ok.length?`<button class="primary" id="migrBtn" style="margin-top:10px">Rattacher ${ok.length} demande${ok.length>1?'s':''}</button>`:''}</div>`;
+  const b=$('#migrBtn');
+  if(b) b.onclick=async()=>{
+    const maj={}; ok.forEach(([id,,f])=>maj[id+'/personId']=f.id);
+    try{ await update(ref(db,R_REQ),maj); }catch(e){ alert('Non enregistré : '+e.message); }
+  };
+}
 function renderDir(){
+  renderMigr();
   if(!user)return;
   const all=Object.entries(requests);
   const att=all.filter(([,r])=>r.status==='pending').length;
@@ -385,7 +498,7 @@ async function sauver(id){
 }
 async function retirer(id){
   const r=requests[id];
-  if(!r||r.name!==currentUser||r.status!=='pending')return;
+  if(!r||!estA(r,currentUser)||r.status!=='pending')return;
   if(!confirm('Retirer cette demande ? Elle sera marquée comme annulée.'))return;
   const u={status:'cancelled',decidedBy:null,decidedAt:null,cancelledAt:Date.now()};
   requests[id]={...r,...u}; renderMe();
@@ -403,7 +516,9 @@ sd.onchange=maj; ed.onchange=maj;
 $('#submitBtn').onclick=async()=>{
   if(!currentUser){alert('Sélectionne ton nom.');return;}
   if(!sd.value||!ed.value||new Date(ed.value)<new Date(sd.value)){alert('Choisis une période valide.');return;}
-  const req={name:currentUser,startDate:sd.value,endDate:ed.value,type:$('#leaveType').value,
+  const pid=idDe(currentUser);
+  if(!pid){alert('Impossible de relier « '+currentUser+' » à une fiche du référentiel.');return;}
+  const req={name:currentUser,personId:pid,creePar:mnEmail,startDate:sd.value,endDate:ed.value,type:$('#leaveType').value,
     note:$('#note').value.trim(),status:'pending',createdAt:Date.now(),decidedBy:null,decidedAt:null};
   const nr=push(ref(db,R_REQ));
   requests[nr.key]=req; renderMe();
